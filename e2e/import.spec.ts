@@ -313,7 +313,7 @@ test('šířka mobilu: dlouhé názvy, dialog ani souhrn nepřetékají', async 
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`axe: průběh, dialog, přetažení a souhrn (${theme})`, async ({ page, context, app }) => {
+  test(`axe: průběh, dialog a souhrn (${theme})`, async ({ page, context, app }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await context.addInitScript((t) => localStorage.setItem('studijni-testy:theme', t), theme);
     const release = await holdSlowFiles(page);

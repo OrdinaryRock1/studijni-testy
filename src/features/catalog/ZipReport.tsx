@@ -67,7 +67,7 @@ export function ZipReport({ state, store }: { state: ZipImportState; store: ZipI
           {missing.map((r) => r.name).join(', ')}.
         </p>
       )}
-      {cancelled && !running && (
+      {cancelled && !running && rows.some((r) => r.status === 'not-run') && (
         <p className="mt-2 text-sm text-muted">Zbývající soubory jste zrušili.</p>
       )}
       <ul aria-label="Soubory ZIP" className="mt-3 flex flex-col gap-2">
