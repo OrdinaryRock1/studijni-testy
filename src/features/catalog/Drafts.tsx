@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useServices } from '../../app/services-context';
-import { Button, Dialog, Panel } from '../../components/ui';
+import { Button, Dialog, Panel, SavingNotice } from '../../components/ui';
 import { isUntouched, newDraft, type Draft } from '../../domain/draft';
+import { useDeletion } from '../../hooks/useDeletion';
 import { draftLockName, withFreeLocks } from '../../services/locks';
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -48,6 +49,7 @@ export function Drafts() {
   const [round, setRound] = useState(0);
   const [doomed, setDoomed] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const deletion = useDeletion();
 
   useEffect(() => {
     let cancelled = false;
@@ -60,19 +62,24 @@ export function Drafts() {
     };
   }, [drafts, round]);
 
-  const remove = async (draft: Draft) => {
+  const remove = (draft: Draft) => {
     setDoomed(null);
     setError(null);
-    try {
-      const free = await withFreeLocks(locks, [draftLockName(draft.id)], () =>
-        drafts.delete(draft.id),
-      );
-      if (!free)
-        setError('Rozepsaný test je otevřený v jiné záložce. Zavřete ji a zkuste to znovu.');
-      setRound((n) => n + 1);
-    } catch (e) {
-      setError(text(e));
-    }
+    return deletion.run(async (onWait) => {
+      try {
+        const free = await withFreeLocks(
+          locks,
+          [draftLockName(draft.id)],
+          () => drafts.delete(draft.id),
+          onWait,
+        );
+        if (!free)
+          setError('Rozepsaný test je otevřený v jiné záložce. Zavřete ji a zkuste to znovu.');
+        setRound((n) => n + 1);
+      } catch (e) {
+        setError(text(e));
+      }
+    });
   };
 
   if (list.length === 0 && !error) return null;
@@ -83,6 +90,7 @@ export function Drafts() {
           {error}
         </p>
       )}
+      <SavingNotice show={deletion.waiting} />
       <ul className="flex flex-col gap-2">
         {list.map((draft) => {
           const title = draft.title.trim() || 'Bez názvu';
@@ -97,6 +105,7 @@ export function Drafts() {
               </span>
               <Button
                 size="sm"
+                busy={deletion.busy}
                 aria-label={`Smazat rozepsaný test ${title}`}
                 onClick={() => setDoomed(draft)}
               >

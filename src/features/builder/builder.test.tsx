@@ -190,3 +190,32 @@ it('smazání rozepsaného testu', async () => {
   await waitFor(() => expect(screen.queryByText('Rozepsané testy')).not.toBeInTheDocument());
   expect(await app.services.drafts.list()).toEqual([]);
 });
+
+it('smazání rozepsaného testu počká na zápis; když selže, ohlásí to a nic nesmaže', async () => {
+  const app = setup();
+  const editor = await startDraft(app);
+  let fail!: () => void;
+  const closed = new Promise<boolean>((_, reject) => {
+    fail = () => reject(new Error('Zápis do místního úložiště selhal.'));
+  });
+  closed.catch(() => {});
+  const save = vi.spyOn(app.services.drafts, 'save').mockImplementationOnce(() => closed);
+  await fill('Název testu', 'Rozdělaný');
+  editor.unmount(); // odchod uloží rozepsaný stav; zápis teď visí
+  await waitFor(() => expect(save).toHaveBeenCalled());
+
+  app.open('/katalog');
+  const remove = async () => {
+    await user.click(await screen.findByRole('button', { name: /^Smazat rozepsaný test/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Smazat' }));
+  };
+  await remove();
+  expect(
+    await screen.findByText('Dokončuji ukládání…', {}, { timeout: 10_000 }),
+  ).toBeInTheDocument();
+  fail();
+  expect(await screen.findByRole('alert')).toHaveTextContent('proto se nic nesmazalo');
+  expect(await app.services.drafts.list()).toHaveLength(1);
+  await remove();
+  await waitFor(async () => expect(await app.services.drafts.list()).toHaveLength(0));
+});

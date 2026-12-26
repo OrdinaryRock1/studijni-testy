@@ -8,7 +8,9 @@ import {
   saved,
   start,
   test,
+  type App,
 } from './harness/app';
+import type { Page } from '@playwright/test';
 import { LEGACY_BACKUP_APP } from '../src/domain/backup';
 import { attemptLockName } from '../src/services/locks';
 
@@ -77,79 +79,127 @@ test('export, úplný reset a import obnoví pokusy', async ({ page, app }, info
   await expect(option(page, 'C')).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('zahození a úplný reset hned po odchodu z pokusu počkají na pomalý zápis', async ({
-  page,
-  app,
-}) => {
+test.describe('pomalý zápis při odchodu z pokusu', () => {
   // Dokončení zápisů jde zadržet a pustit: zámek pokusu se do té doby po odchodu neuvolní.
-  await page.addInitScript(() => {
-    let waiting: Array<() => void> | null = null;
-    Object.assign(window, {
-      gate: (closed: boolean) => {
-        const run = waiting ?? [];
-        waiting = closed ? [] : null;
-        if (!closed) run.forEach((finish) => finish());
-      },
-    });
-    const done = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
-    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
-      configurable: true,
-      get: done.get,
-      set(handler) {
-        const held = (event: Event) => {
-          const finish = () => handler.call(this, event);
-          if (waiting) waiting.push(finish);
-          else finish();
-        };
-        done.set!.call(this, this.mode === 'readwrite' && handler ? held : handler);
-      },
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      let waiting: Array<() => void> | null = null;
+      Object.assign(window, {
+        gate: (closed: boolean) => {
+          const run = waiting ?? [];
+          waiting = closed ? [] : null;
+          if (!closed) run.forEach((finish) => finish());
+        },
+      });
+      const done = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
+      Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+        configurable: true,
+        get: done.get,
+        set(handler) {
+          const held = (event: Event) => {
+            const finish = () => handler.call(this, event);
+            if (waiting) waiting.push(finish);
+            else finish();
+          };
+          done.set!.call(this, this.mode === 'readwrite' && handler ? held : handler);
+        },
+      });
     });
   });
-  const gate = (closed: boolean) =>
+
+  const gate = (page: Page, closed: boolean) =>
     page.evaluate(
       (value) => (window as unknown as { gate: (closed: boolean) => void }).gate(value),
       closed,
     );
-  let lock = '';
-  /** Odpoví a odejde dřív, než se odpověď dopíše. */
-  const leave = async (route: string) => {
+  const lockOf = (page: Page) => attemptLockName(page.url().split('pokus/')[1]!);
+  const held = (page: Page) =>
+    page.evaluate(async () => (await navigator.locks.query()).held!.map((l) => l.name));
+  const elsewhere = (page: Page) => page.getByText('v jiné záložce', { exact: false });
+  const notice = (page: Page) => page.getByText('Dokončuji ukládání…');
+  const trigger = (page: Page) => page.getByRole('button', { name: 'Zahodit', exact: true });
+  const confirm = (page: Page) => page.getByRole('dialog').getByRole('button', { name: 'Zahodit' });
+
+  /** Odpoví a odejde dřív, než se odpověď dopíše. Vrátí jméno zámku pokusu. */
+  async function leave(page: Page, app: App, route: string) {
     await start(page, app, 'Spustit oddíl: Syntetický verbální oddíl');
-    lock = attemptLockName(page.url().split('pokus/')[1]!);
-    await gate(true);
+    const lock = lockOf(page);
+    await gate(page, true);
     await option(page, 'A').click();
     await page.goto(app.url(route));
-  };
-  const elsewhere = page.getByText('v jiné záložce', { exact: false });
-  /** Déle, než se čeká na cizí zámek: zámek opuštěného pokusu se drží a nic se nehlásí. */
-  const stillWaiting = async () => {
-    await page.waitForTimeout(1000);
-    // Reset mezitím může držet i zámky jiných pokusů, proto se hledá podle jména.
-    const held = await page.evaluate(async () =>
-      (await navigator.locks.query()).held!.map((l) => l.name),
+    return lock;
+  }
+
+  test('zahození a úplný reset počkají, tlačítko je zablokované a drží fokus', async ({
+    page,
+    app,
+  }) => {
+    let lock = await leave(page, app, 'katalog/synthetic-e2e');
+    await trigger(page).focus();
+    await page.keyboard.press('Enter');
+    await confirm(page).press('Enter');
+    await expect(notice(page)).toHaveAttribute('role', 'status');
+    await expect(trigger(page)).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    // Déle než čekání na cizí zámek i na navrácení fokusu vypnutému tlačítku.
+    await page.waitForTimeout(2000);
+    await expect(trigger(page)).toBeFocused();
+    await expect(elsewhere(page)).toHaveCount(0);
+    expect(await held(page)).toContain(lock);
+    await gate(page, false);
+    await expect(trigger(page)).toHaveCount(0);
+    await expect(notice(page)).toHaveCount(0);
+
+    lock = await leave(page, app, 'nastaveni');
+    await page.getByRole('button', { name: 'Smazat všechna data…' }).click();
+    await page.getByRole('button', { name: 'Smazat všechno' }).click();
+    await expect(notice(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Smazat všechna data…' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
     );
-    expect(held).toContain(lock);
-    await expect(elsewhere).toHaveCount(0);
-  };
+    await page.waitForTimeout(1000);
+    const deleted = page.getByText('Všechna data jsou smazaná.');
+    await expect(deleted).toHaveCount(0);
+    await expect(elsewhere(page)).toHaveCount(0);
+    expect(await held(page)).toContain(lock);
+    await gate(page, false);
+    await expect(deleted).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+  });
 
-  await leave('katalog/synthetic-e2e');
-  const discard = page.getByRole('button', { name: 'Zahodit', exact: true });
-  await discard.click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Zahodit' }).click();
-  await stillWaiting();
-  await expect(discard).toHaveCount(1);
-  await gate(false);
-  await expect(discard).toHaveCount(0);
-  await expect(elsewhere).toHaveCount(0);
+  test('rychlý návrat do pokusu ukáže ukládání, ne jinou záložku', async ({ page, app }) => {
+    await leave(page, app, 'test');
+    await page.getByRole('link', { name: /Pokračovat/ }).click();
+    await expect(notice(page)).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(elsewhere(page)).toHaveCount(0);
+    await expect(option(page, 'A')).toHaveCount(0);
+    await gate(page, false);
+    await expect(option(page, 'A')).toHaveAttribute('aria-pressed', 'true');
+    await expect(notice(page)).toHaveCount(0);
+  });
 
-  await leave('nastaveni');
-  await page.getByRole('button', { name: 'Smazat všechna data…' }).click();
-  await page.getByRole('button', { name: 'Smazat všechno' }).click();
-  await stillWaiting();
-  const deleted = page.getByText('Všechna data jsou smazaná.');
-  await expect(deleted).toHaveCount(0);
-  await gate(false);
-  await expect(deleted).toBeVisible();
-  await expect(elsewhere).toHaveCount(0);
+  test('po odchodu odkazem se čeká na zápis času na otázku', async ({ page, app }) => {
+    await start(page, app, 'Spustit oddíl: Syntetický verbální oddíl');
+    const lock = lockOf(page);
+    await option(page, 'A').click();
+    await saved(page);
+    await gate(page, true);
+    await page
+      .getByRole('navigation', { name: 'Hlavní navigace', exact: true })
+      .getByRole('link', { name: 'Test', exact: true })
+      .click();
+    await trigger(page).click();
+    // Bez toho by test nic neověřil: zámek opuštěného pokusu se opravdu ještě drží.
+    expect(await held(page)).toContain(lock);
+    await confirm(page).click();
+    await expect(notice(page)).toBeVisible();
+    await expect(elsewhere(page)).toHaveCount(0);
+    await gate(page, false);
+    await expect(trigger(page)).toHaveCount(0);
+  });
 });
 
 test('záloha se starým označením aplikace jde obnovit', async ({ page, app }, info) => {

@@ -1,5 +1,5 @@
 import { makeLocks } from '../test/fixtures';
-import { holdLock, withFreeLock, withFreeLocks } from './locks';
+import { holdLock, UnsavedError, withFreeLock, withFreeLocks } from './locks';
 
 const tick = (ms = 0) => new Promise((done) => setTimeout(done, ms));
 const hold = async (locks: ReturnType<typeof makeLocks>, name: string) => {
@@ -54,4 +54,39 @@ it('chyba z operace projde ven, i AbortError po čekání na zámek', async () =
   await expect(withFreeLock(locks, 'b', fail)).rejects.toThrow('transakce zrušená');
   // Po chybě je zámek zase volný.
   expect(await withFreeLock(locks, 'a', async () => {})).toBe(true);
+});
+
+it('nepovedený vlastní zápis: čekající se to dozví a nic neudělá, další pokus projde', async () => {
+  const locks = makeLocks();
+  const release = await hold(locks, 'a');
+  let fail!: (error: Error) => void;
+  release(new Promise((_, reject) => (fail = reject)));
+  const job = vi.fn(async () => {});
+  const waits: boolean[] = [];
+  const waiting = withFreeLock(locks, 'a', job, (own) => waits.push(own));
+  fail(new UnsavedError());
+  await expect(waiting).rejects.toBeInstanceOf(UnsavedError);
+  expect(job).not.toHaveBeenCalled();
+  expect(waits).toEqual([true, false]);
+  expect(await withFreeLock(locks, 'a', job)).toBe(true);
+});
+
+it('chyba jedné operace se další čekající netýká', async () => {
+  const locks = makeLocks();
+  const first = withFreeLock(locks, 'a', async () => {
+    await tick(50);
+    throw new Error('první selhala');
+  });
+  const second = withFreeLock(locks, 'a', async () => {});
+  await expect(first).rejects.toThrow('první selhala');
+  expect(await second).toBe(true);
+});
+
+it('čekání na cizí zámek se jako vlastní zápis nehlásí', async () => {
+  const locks = makeLocks();
+  const release = await hold(locks, 'a');
+  const onWait = vi.fn();
+  expect(await withFreeLock(locks, 'a', async () => {}, onWait)).toBe(false);
+  expect(onWait).not.toHaveBeenCalled();
+  release();
 });

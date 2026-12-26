@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useServices } from '../app/services-context';
 import type { NewImage } from '../data/db/drafts';
 import type { Draft, DraftFile } from '../domain/draft';
-import { draftLockName, holdLock } from '../services/locks';
+import { draftLockName, holdLock, UnsavedError } from '../services/locks';
 
 export type SaveState = { status: 'saved' | 'saving' } | { status: 'error'; message: string };
 
@@ -68,7 +68,11 @@ export function useDraft(id: string) {
       cancelled = true;
       window.removeEventListener('pagehide', hide);
       // Zámek se pustí, až je rozepsaný stav uložený.
-      release(flush());
+      release(
+        flush().then(() => {
+          if (dirty.current) throw new UnsavedError();
+        }),
+      );
     };
   }, [id, drafts, locks, flush]);
 

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '../../lib/cn';
+import { SAVING_TEXT } from '../../services/locks';
 import { Button } from './Button';
 
 interface StateShellProps {
@@ -46,6 +47,15 @@ export function ErrorState({ title = 'Něco se nepovedlo', description, onRetry 
       className="border-danger"
       action={onRetry && <Button onClick={onRetry}>Zkusit znovu</Button>}
     />
+  );
+}
+
+/** V DOM zůstává i prázdný, aby čtečka obrazovky vložený text ohlásila. */
+export function SavingNotice({ show }: { show: boolean }) {
+  return (
+    <p role="status" className={cn(show && 'my-3 text-sm font-semibold')}>
+      {show ? SAVING_TEXT : ''}
+    </p>
   );
 }
 

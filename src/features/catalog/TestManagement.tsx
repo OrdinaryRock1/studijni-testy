@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useServices } from '../../app/services-context';
-import { Button, Dialog, Panel } from '../../components/ui';
+import { Button, Dialog, Panel, SavingNotice } from '../../components/ui';
 import { useCatalog } from '../../hooks/useCatalog';
+import { useDeletion } from '../../hooks/useDeletion';
 import { changeTest, exportTest, runningAttempt } from '../../services/tests';
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -23,6 +24,7 @@ export function TestManagement({
   const [confirm, setConfirm] = useState<{ running: boolean } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const deletion = useDeletion();
 
   const run = async (job: () => Promise<void>) => {
     setError(null);
@@ -34,13 +36,16 @@ export function TestManagement({
     }
   };
 
-  const remove = () =>
-    run(async () => {
-      setConfirm(null);
-      await changeTest(services, testId, () => services.content.deleteTest(testId));
-      await reload();
-      await navigate('/katalog');
-    });
+  const remove = () => {
+    setConfirm(null);
+    return deletion.run((onWait) =>
+      run(async () => {
+        await changeTest(services, testId, () => services.content.deleteTest(testId), onWait);
+        await reload();
+        await navigate('/katalog');
+      }),
+    );
+  };
 
   return (
     <Panel title="Správa testu" headingLevel={2}>
@@ -61,6 +66,7 @@ export function TestManagement({
           </Button>
         )}
         <Button
+          busy={deletion.busy}
           onClick={() =>
             void run(async () =>
               setConfirm({ running: (await runningAttempt(services, testId)) !== null }),
@@ -70,6 +76,7 @@ export function TestManagement({
           Smazat test…
         </Button>
       </div>
+      <SavingNotice show={deletion.waiting} />
       {message && (
         <p role="status" className="mt-3 text-sm font-semibold">
           {message}

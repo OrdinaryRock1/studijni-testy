@@ -7,7 +7,7 @@ import { lockedTests } from '../domain/attempt';
 import { buildTestFiles, type Draft } from '../domain/draft';
 import { formatMegabytes, LIMITS } from '../domain/limits';
 import { packageFiles, validatePackage, type PackageResult } from '../domain/testPackage';
-import { attemptLockName, withFreeLocks, type LockApi } from './locks';
+import { attemptLockName, withFreeLocks, type LockApi, type OnWait } from './locks';
 
 export interface TestServices {
   content: ContentStore;
@@ -41,10 +41,11 @@ export async function changeTest(
   services: Pick<TestServices, 'repository' | 'locks' | 'now'>,
   testId: string,
   job: () => Promise<void>,
+  onWait?: OnWait,
 ): Promise<void> {
   const running = await runningAttempt(services, testId);
   const names = running ? [attemptLockName(running)] : [];
-  if (!(await withFreeLocks(services.locks, names, job)))
+  if (!(await withFreeLocks(services.locks, names, job, onWait)))
     throw new Error('Pokus tohoto testu je otevřený v jiné záložce. Zavřete ji a zkuste to znovu.');
 }
 

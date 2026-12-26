@@ -20,6 +20,7 @@ import {
   stubContent,
   stubDrafts,
 } from '../../test/fixtures';
+import { attemptLockName, holdLock } from '../../services/locks';
 
 const T0 = 1_700_000_000_000;
 let clock: number;
@@ -321,52 +322,178 @@ it('rozpracovaný pokus jde najít v seznamu a zahodit, jen když není otevřen
 });
 
 describe('hned po odchodu z pokusu, dokud se ještě zapisuje', () => {
-  /** Déle, než se čeká na zámek cizí záložky. */
-  const longer = () => new Promise((done) => setTimeout(done, 1000));
+  /** Déle, než se čeká na zámek cizí záložky; jen před tvrzením, že se něco neobjevilo. */
+  const longer = () => act(() => new Promise<void>((done) => setTimeout(done, 1000)));
+  const slowly = { timeout: 10_000 };
+  const notice = () => screen.findByText('Dokončuji ukládání…', {}, slowly);
+  const noNotice = () => expect(screen.queryByText('Dokončuji ukládání…')).not.toBeInTheDocument();
+  const noOtherTab = () => expect(screen.queryByText(/v jiné záložce/)).not.toBeInTheDocument();
+  const status = async () => (await repository.loadAttempt('a1'))!.attempt.status;
 
-  /** Odpoví, zdrží zápis odpovědi a odejde z pokusu. Vrácená funkce zápis pustí. */
+  /** Zadrží zápisy, dokud je test nepustí (`pass`) nebo nenechá selhat (`fail`). */
+  function gate() {
+    let pass!: () => void;
+    let fail!: () => void;
+    const closed = new Promise<void>((resolve, reject) => {
+      pass = resolve;
+      fail = () => reject(new Error('Zápis do místního úložiště selhal.'));
+    });
+    closed.catch(() => {});
+    return { closed, pass, fail };
+  }
+
+  /** Odpoví, zadrží zápis odpovědi a odejde z pokusu. */
   async function leaveWhileWriting() {
     await seed();
-    let finish!: () => void;
-    const gate = new Promise<void>((done) => (finish = done));
+    const held = gate();
     const write = repository.saveResponse;
-    vi.spyOn(repository, 'saveResponse').mockImplementation(async (response) => {
-      await gate;
+    const spy = vi.spyOn(repository, 'saveResponse').mockImplementationOnce(async (response) => {
+      await held.closed;
       return write(response);
     });
     const running = open('/pokus/a1');
     await screen.findByRole('timer');
     await userEvent.click(button('Možnost A'));
     running.unmount();
-    return finish;
+    expect(spy).toHaveBeenCalled();
+    return held;
   }
 
-  it('zahození počká a jinou záložku nehlásí', async () => {
-    const finish = await leaveWhileWriting();
-    open('/test');
+  async function discard() {
     await userEvent.click(await screen.findByRole('button', { name: 'Zahodit' }));
     await userEvent.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Zahodit' }),
     );
-    await act(longer);
-    expect(screen.queryByText(/v jiné záložce/)).not.toBeInTheDocument();
-    expect((await repository.loadAttempt('a1'))!.attempt.status).toBe('in_progress');
-    finish();
-    expect(await screen.findByText('Žádný rozpracovaný pokus')).toBeInTheDocument();
-    expect((await repository.loadAttempt('a1'))!.attempt.status).toBe('abandoned');
-  });
+  }
 
-  it('smazání všech dat počká a jinou záložku nehlásí', async () => {
-    const finish = await leaveWhileWriting();
-    open('/nastaveni');
+  async function reset() {
     await userEvent.click(await screen.findByRole('button', { name: 'Smazat všechna data…' }));
     await userEvent.click(button('Smazat všechno'));
-    await act(longer);
-    expect(screen.queryByText(/v jiné záložce/)).not.toBeInTheDocument();
-    expect((await repository.listAttempts()).attempts).toHaveLength(1);
-    finish();
-    expect(await screen.findByText('Všechna data jsou smazaná.')).toBeInTheDocument();
-    expect((await repository.listAttempts()).attempts).toHaveLength(0);
+  }
+
+  it('zahození: zablokované tlačítko a hláška, po dopsání se provede jednou', async () => {
+    const held = await leaveWhileWriting();
+    const abandon = vi.spyOn(repository, 'abandonAttempt');
+    open('/test');
+    await discard();
+    const trigger = button('Zahodit');
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).toBeEnabled(); // zůstává dostupné fokusu
+    await userEvent.click(trigger);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await notice()).toHaveAttribute('role', 'status');
+    await longer();
+    noOtherTab();
+    expect(await status()).toBe('in_progress');
+    held.pass();
+    expect(await screen.findByText('Žádný rozpracovaný pokus', {}, slowly)).toBeInTheDocument();
+    expect(await status()).toBe('abandoned');
+    expect(abandon).toHaveBeenCalledTimes(1);
+  });
+
+  it('smazání všech dat: zablokované tlačítko a hláška, po dopsání se provede', async () => {
+    const held = await leaveWhileWriting();
+    const wipe = vi.spyOn(repository, 'resetAll');
+    open('/nastaveni');
+    await reset();
+    const trigger = button('Smazat všechna data…');
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(trigger);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await notice();
+    await longer();
+    noOtherTab();
+    expect(wipe).not.toHaveBeenCalled();
+    held.pass();
+    expect(await screen.findByText('Všechna data jsou smazaná.', {}, slowly)).toBeInTheDocument();
+    noNotice();
+    expect(trigger).not.toHaveAttribute('aria-disabled');
+    expect(wipe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['zahození', '/test', discard],
+    ['smazání všech dat', '/nastaveni', reset],
+  ])('%s: když zápis selže, ohlásí chybu, nic nesmaže a podruhé projde', async (_, path, run) => {
+    const held = await leaveWhileWriting();
+    open(path);
+    await run();
+    await notice();
+    held.fail();
+    expect(
+      await screen.findByText(/nepodařilo uložit, proto se nic nesmazalo/, {}, slowly),
+    ).toBeInTheDocument();
+    noNotice();
+    noOtherTab();
+    expect(await status()).toBe('in_progress');
+    await run();
+    await waitFor(async () => {
+      const { attempts } = await repository.listAttempts();
+      expect(attempts.filter((a) => a.status === 'in_progress')).toHaveLength(0);
+    }, slowly);
+  });
+
+  it('selže jen zápis času: mazání proběhne', async () => {
+    await seed();
+    const held = gate();
+    const spy = vi.spyOn(repository, 'addTimings').mockImplementation(async () => held.closed);
+    const running = open('/pokus/a1');
+    await screen.findByRole('timer');
+    clock += 1000;
+    wake();
+    running.unmount();
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    open('/test');
+    await discard();
+    await notice();
+    held.fail();
+    expect(await screen.findByText('Žádný rozpracovaný pokus', {}, slowly)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('návrat do pokusu ukáže ukládání, ne jinou záložku, a pak uloženou odpověď', async () => {
+    const held = await leaveWhileWriting();
+    open('/pokus/a1');
+    expect(await notice()).toBeInTheDocument();
+    await longer();
+    noOtherTab();
+    held.pass();
+    await screen.findByRole('timer', {}, slowly);
+    expect(button('Možnost A')).toHaveAttribute('aria-pressed', 'true');
+    noNotice();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('návrat do pokusu po nepovedeném zápisu pokus otevře a upozorní', async () => {
+    const held = await leaveWhileWriting();
+    open('/pokus/a1');
+    await notice();
+    held.fail();
+    await screen.findByRole('timer', {}, slowly);
+    expect(screen.getByRole('alert')).toHaveTextContent('nepodařilo uložit poslední změnu');
+    expect(button('Možnost A')).toHaveAttribute('aria-pressed', 'false');
+    noOtherTab();
+  });
+
+  it('když po dopsání zámek drží jiná záložka, ohlásí ji', async () => {
+    const held = await leaveWhileWriting();
+    // Jiná záložka čeká ve frontě na tentýž zámek; má vlastní objekt, aby nebyla „naše“.
+    const release = holdLock(
+      { request: locks.request },
+      attemptLockName('a1'),
+      () => {},
+      () => {},
+    );
+    open('/pokus/a1');
+    await notice();
+    noOtherTab();
+    held.pass();
+    expect(
+      await screen.findByText('Tento pokus je otevřený v jiné záložce', {}, slowly),
+    ).toBeInTheDocument();
+    noNotice();
+    release();
+    expect(await screen.findByRole('timer', {}, slowly)).toBeInTheDocument();
   });
 });
 
@@ -378,6 +505,7 @@ it('smazání všech dat neprojde, dokud je pokus otevřený jinde', async () =>
   await userEvent.click(await settings.findByRole('button', { name: 'Smazat všechna data…' }));
   await userEvent.click(settings.getByRole('button', { name: 'Smazat všechno' }));
   expect(await settings.findByText(/otevřený v jiné záložce/)).toBeInTheDocument();
+  expect(screen.queryByText('Dokončuji ukládání…')).not.toBeInTheDocument();
   expect((await repository.listAttempts()).attempts).toHaveLength(1);
   elsewhere.unmount();
 });

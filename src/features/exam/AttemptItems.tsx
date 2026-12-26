@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useServices } from '../../app/services-context';
-import { Button, Dialog } from '../../components/ui';
+import { Button, Dialog, SavingNotice } from '../../components/ui';
 import { activeSection, isSelectionMode, waitingSection, type Attempt } from '../../domain/attempt';
+import { useDeletion } from '../../hooks/useDeletion';
 import { MODE_LABELS } from '../history/labels';
 import { attemptLockName, withFreeLocks } from '../../services/locks';
 
@@ -19,19 +20,25 @@ export function AttemptItems({
   const { repository, locks, now } = useServices();
   const [discarding, setDiscarding] = useState<Attempt | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const deletion = useDeletion();
 
-  const discard = async (attempt: Attempt) => {
+  const discard = (attempt: Attempt) => {
     setDiscarding(null);
     setError(null);
-    try {
-      const free = await withFreeLocks(locks, [attemptLockName(attempt.id)], () =>
-        repository.abandonAttempt(attempt.id, now()),
-      );
-      if (!free) setError('Pokus je otevřený v jiné záložce, proto nejde zahodit.');
-      onChange();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
+    return deletion.run(async (onWait) => {
+      try {
+        const free = await withFreeLocks(
+          locks,
+          [attemptLockName(attempt.id)],
+          () => repository.abandonAttempt(attempt.id, now()),
+          onWait,
+        );
+        if (!free) setError('Pokus je otevřený v jiné záložce, proto nejde zahodit.');
+        onChange();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    });
   };
 
   return (
@@ -41,6 +48,7 @@ export function AttemptItems({
           {error}
         </p>
       )}
+      <SavingNotice show={deletion.waiting} />
       <ul className="flex flex-col gap-3">
         {attempts.map((a) => {
           const running = a.status === 'in_progress';
@@ -63,7 +71,7 @@ export function AttemptItems({
               </div>
               <div className="flex items-center gap-2">
                 {running && (
-                  <Button variant="ghost" onClick={() => setDiscarding(a)}>
+                  <Button variant="ghost" busy={deletion.busy} onClick={() => setDiscarding(a)}>
                     Zahodit
                   </Button>
                 )}

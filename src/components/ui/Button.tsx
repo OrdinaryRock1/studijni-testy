@@ -9,6 +9,8 @@ export type ButtonSize = 'sm' | 'md';
 export interface ButtonProps extends ComponentProps<'button'> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** Kliknutí se ignoruje, ale tlačítko si na rozdíl od `disabled` ponechá fokus. */
+  busy?: boolean;
 }
 
 const VARIANTS: Record<ButtonVariant, string> = {
@@ -30,6 +32,8 @@ export function Button({
   size = 'md',
   type = 'button',
   className,
+  busy = false,
+  onClick,
   ...rest
 }: ButtonProps) {
   return (
@@ -38,10 +42,13 @@ export function Button({
       className={cn(
         'inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border font-semibold',
         'transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        'aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
         VARIANTS[variant],
         SIZES[size],
         className,
       )}
+      aria-disabled={busy || undefined}
+      onClick={busy ? undefined : onClick}
       {...rest}
     />
   );

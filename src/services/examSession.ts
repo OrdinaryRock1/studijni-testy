@@ -11,7 +11,14 @@ import {
 import type { OptionLabel } from '../domain/testDefinition';
 import { ResponseRejectedError, type Repository } from '../data/db/repository';
 import { CLOCK_TOLERANCE_MS } from '../lib/clock';
-import { attemptLockName, holdLock, type LockApi } from './locks';
+import {
+  attemptLockName,
+  holdLock,
+  ownFinishing,
+  SAVING_NOTICE_MS,
+  UnsavedError,
+  type LockApi,
+} from './locks';
 
 export interface ExamServices {
   repository: Repository;
@@ -31,7 +38,8 @@ const TIMING_FLUSH_MS = 5000;
 export type SaveState = 'saved' | 'saving' | 'error';
 
 export interface ExamSnapshot {
-  phase: 'loading' | 'other-tab' | 'ready' | 'missing' | 'failed';
+  /** `finishing` = tahle záložka po odchodu z pokusu ještě zapisuje. */
+  phase: 'loading' | 'finishing' | 'other-tab' | 'ready' | 'missing' | 'failed';
   /** Důvod u `failed`. */
   message: string | null;
   attempt: Attempt | null;
@@ -49,6 +57,9 @@ export interface ExamSnapshot {
 const RETRY_MS = 5000;
 /** Po této době bez zámku se oznámí, že pokus drží jiná záložka. */
 const OTHER_TAB_MS = 400;
+
+const LOST_MESSAGE =
+  'Před odchodem z pokusu se nepodařilo uložit poslední změnu. Zkontrolujte odpovědi.';
 
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -74,6 +85,9 @@ export class ExamSession {
   private queue: Promise<void> = Promise.resolve();
   private releaseLock: ReturnType<typeof holdLock> | null = null;
   private otherTabTimer: ReturnType<typeof setTimeout> | undefined;
+  private finishingTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Zápis odpovědi nebo oddílu selhal a od té doby se nic neuložilo. */
+  private writeFailed = false;
   private disposed = false;
   /** Mění se při každém otevření a zavření; načtení ze starého otevření se zahodí. */
   private generation = 0;
@@ -115,17 +129,44 @@ export class ExamSession {
       });
       return;
     }
-    this.otherTabTimer = setTimeout(() => {
-      if (this.snapshot.phase === 'loading') this.set({ phase: 'other-tab' });
-    }, OTHER_TAB_MS);
+    const locks = this.services.locks;
+    const name = attemptLockName(this.attemptId);
+    // Po rychlém návratu může zámek ještě držet tahle záložka, dokud nedopíše.
+    const own = ownFinishing(locks, name);
+    const lost = own
+      ? own.then(
+          () => false,
+          (error: unknown) => error instanceof UnsavedError,
+        )
+      : Promise.resolve(false);
+    let held = false;
+    const watchOtherTab = () => {
+      this.otherTabTimer = setTimeout(() => {
+        if (generation === this.generation && !held) this.set({ phase: 'other-tab' });
+      }, OTHER_TAB_MS);
+    };
+    if (own) {
+      this.finishingTimer = setTimeout(() => {
+        if (generation === this.generation && !held) this.set({ phase: 'finishing' });
+      }, SAVING_NOTICE_MS);
+      void lost.then(() => {
+        if (generation !== this.generation || held) return;
+        clearTimeout(this.finishingTimer);
+        watchOtherTab();
+      });
+    } else watchOtherTab();
     this.releaseLock = holdLock(
-      this.services.locks,
-      attemptLockName(this.attemptId),
+      locks,
+      name,
       () => {
         if (generation !== this.generation) return;
+        held = true;
         clearTimeout(this.otherTabTimer);
-        this.set({ phase: 'loading' });
-        void this.load();
+        clearTimeout(this.finishingTimer);
+        if (this.snapshot.phase === 'other-tab') this.set({ phase: 'loading' });
+        void lost.then((failed) => {
+          if (generation === this.generation) void this.load(failed);
+        });
       },
       (error) => this.set({ phase: 'failed', message: text(error) }),
     );
@@ -137,7 +178,7 @@ export class ExamSession {
     void this.load();
   }
 
-  private load() {
+  private load(lost = false) {
     const generation = this.generation;
     return this.enqueue(async () => {
       if (generation !== this.generation) return;
@@ -154,7 +195,13 @@ export class ExamSession {
             ? await repository.settleExpired(this.attemptId, now())
             : loaded.attempt;
         if (generation !== this.generation) return;
-        this.set({ phase: 'ready', attempt, responses: loaded.responses, now: now() });
+        this.set({
+          phase: 'ready',
+          attempt,
+          responses: loaded.responses,
+          now: now(),
+          ...(lost && { save: 'error', saveError: LOST_MESSAGE }),
+        });
       } catch (error) {
         this.set({ phase: 'failed', message: text(error) });
       }
@@ -221,12 +268,15 @@ export class ExamSession {
           this.set({ save: 'error', saveError: `Poslední odpověď se neuložila. ${text(error)}` });
           return;
         }
+        this.writeFailed = true;
         this.nextRetryAt = this.services.now() + RETRY_MS;
         this.set({ save: 'error', saveError: text(error) });
         return;
       }
     }
-    if (this.unsaved.size === 0) this.set({ save: 'saved', saveError: null });
+    if (this.unsaved.size > 0) return;
+    this.writeFailed = false;
+    this.set({ save: 'saved', saveError: null });
   }
 
   private async refresh() {
@@ -352,6 +402,7 @@ export class ExamSession {
           now: this.services.now(),
         });
       } catch (error) {
+        this.writeFailed = true;
         this.nextRetryAt = this.services.now() + RETRY_MS;
         this.set({ busy: false, save: 'error', saveError: text(error) });
       }
@@ -399,8 +450,16 @@ export class ExamSession {
     this.disposed = true;
     this.generation++;
     clearTimeout(this.otherTabTimer);
+    clearTimeout(this.finishingTimer);
     const release = this.releaseLock;
     this.releaseLock = null;
-    release?.(this.queue);
+    // Jen zápisy, které ještě běží: po chybě před odchodem už uživatel rozhodl sám. Čas na otázku
+    // je vedlejší, jeho selhání mazání nezastaví.
+    this.writeFailed = false;
+    release?.(
+      this.queue.then(() => {
+        if (this.writeFailed) throw new UnsavedError();
+      }),
+    );
   }
 }

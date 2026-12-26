@@ -2,9 +2,17 @@ import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useServices } from '../../app/services-context';
 import { PageContainer } from '../../components/layout/PageContainer';
-import { Button, EmptyState, ErrorState, LoadingState, Panel } from '../../components/ui';
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Panel,
+  SavingNotice,
+} from '../../components/ui';
 import type { AttemptMode } from '../../domain/attempt';
 import { formatThirds } from '../../domain/evaluation';
+import { useDeletion } from '../../hooks/useDeletion';
 import { useHistory } from '../../hooks/useHistory';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { formatDateTime, formatPercent } from '../../lib/format';
@@ -31,6 +39,7 @@ function HistoryPanel() {
   const [mode, setMode] = useState('');
   const [deleting, setDeleting] = useState<HistoryEntry | 'all' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const deletion = useDeletion();
 
   if (state.status === 'loading') return <LoadingState label="Načítám historii…" />;
   if (state.status === 'error')
@@ -52,17 +61,19 @@ function HistoryPanel() {
   );
   const finishedOrAbandoned = state.attempts.some((a) => a.status !== 'in_progress');
 
-  const remove = async () => {
+  const remove = () => {
     const target = deleting!;
     setDeleting(null);
     setError(null);
-    try {
-      if (target === 'all') await clearHistory(services);
-      else await deleteAttempt(services, target.attempt.id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-    reload();
+    return deletion.run(async (onWait) => {
+      try {
+        if (target === 'all') await clearHistory(services, onWait);
+        else await deleteAttempt(services, target.attempt.id, onWait);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      reload();
+    });
   };
 
   return (
@@ -78,6 +89,7 @@ function HistoryPanel() {
           {error}
         </p>
       )}
+      <SavingNotice show={deletion.waiting} />
       {entries.length === 0 ? (
         <EmptyState
           title="Zatím žádný odevzdaný pokus"
@@ -108,7 +120,12 @@ function HistoryPanel() {
           ) : (
             <ul className="flex flex-col gap-3">
               {shown.map((e) => (
-                <Row key={e.attempt.id} entry={e} onDelete={() => setDeleting(e)} />
+                <Row
+                  key={e.attempt.id}
+                  entry={e}
+                  busy={deletion.busy}
+                  onDelete={() => setDeleting(e)}
+                />
               ))}
             </ul>
           )}
@@ -116,7 +133,9 @@ function HistoryPanel() {
       )}
       {finishedOrAbandoned && (
         <div className="mt-5 border-t border-border pt-4">
-          <Button onClick={() => setDeleting('all')}>Smazat celou historii…</Button>
+          <Button busy={deletion.busy} onClick={() => setDeleting('all')}>
+            Smazat celou historii…
+          </Button>
         </div>
       )}
       <ConfirmDelete
@@ -167,7 +186,15 @@ function Filter({
   );
 }
 
-function Row({ entry, onDelete }: { entry: HistoryEntry; onDelete: () => void }) {
+function Row({
+  entry,
+  busy,
+  onDelete,
+}: {
+  entry: HistoryEntry;
+  busy: boolean;
+  onDelete: () => void;
+}) {
   const { attempt, points, score, note } = entry;
   const part =
     attempt.mode === 'full_test' || attempt.mode === 'random_practice'
@@ -208,6 +235,7 @@ function Row({ entry, onDelete }: { entry: HistoryEntry; onDelete: () => void })
         <div className="flex items-center gap-2">
           <Button
             variant="ghost"
+            busy={busy}
             aria-label={`Smazat pokus ${attempt.testTitle}, ${formatDateTime(entry.finishedAt)}`}
             onClick={onDelete}
           >

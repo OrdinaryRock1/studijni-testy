@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useBlocker, useParams } from 'react-router-dom';
 import { PageContainer } from '../../components/layout/PageContainer';
-import { Button, Dialog, EmptyState, ErrorState, LoadingState, Panel } from '../../components/ui';
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Panel,
+  SavingNotice,
+} from '../../components/ui';
 import {
   activeSection,
   shownSeconds,
@@ -14,10 +22,12 @@ import {
 } from '../../domain/attempt';
 import { questionImages, type CatalogItem, type ValidCatalogItem } from '../../domain/catalogItem';
 import { useCatalog } from '../../hooks/useCatalog';
+import { useWaitNotice } from '../../hooks/useDeletion';
 import { useExamSession } from '../../hooks/useExamSession';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { formatClock, formatTimeLimit, pluralQuestions } from '../../lib/format';
 import type { ExamSession, ExamSnapshot } from '../../services/examSession';
+import { SAVING_TEXT } from '../../services/locks';
 import { FinishedAttempt } from '../review/FinishedAttempt';
 import { QuestionView } from './QuestionView';
 
@@ -70,10 +80,11 @@ function AttemptScreen({ session, snapshot }: { session: ExamSession; snapshot: 
   const { attempt, phase } = snapshot;
   usePageTitle(attempt?.testTitle ?? 'Pokus');
 
-  if (phase === 'loading')
+  // Jedna větev pro obojí: text se mění v témže prvku, takže ho čtečka obrazovky ohlásí.
+  if (phase === 'loading' || phase === 'finishing')
     return (
       <PageContainer title="Pokus">
-        <LoadingState label="Načítám pokus…" />
+        <LoadingState label={phase === 'finishing' ? SAVING_TEXT : 'Načítám pokus…'} />
       </PageContainer>
     );
   if (phase === 'other-tab')
@@ -140,6 +151,12 @@ function Running({
   attempt: Attempt;
 }) {
   const { state, reload } = useCatalog();
+  const { waiting, onWait } = useWaitNotice();
+  // Zahození čeká ve stejné frontě jako zápisy před ním.
+  useEffect(() => {
+    onWait(snapshot.busy);
+    return () => onWait(false);
+  }, [snapshot.busy, onWait]);
   if (state.status === 'loading')
     return (
       <PageContainer title={attempt.testTitle}>
@@ -172,8 +189,9 @@ function Running({
           description="Test byl od zahájení pokusu změněn nebo není dostupný. Uložené odpovědi zůstaly zachované."
         />
         <SaveAlert session={session} snapshot={snapshot} />
+        <SavingNotice show={waiting} />
         <div>
-          <Button onClick={() => void session.abandon()} disabled={snapshot.busy}>
+          <Button onClick={() => void session.abandon()} busy={snapshot.busy}>
             Zahodit pokus
           </Button>
         </div>

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useServices } from '../../app/services-context';
-import { Button, Dialog, Panel } from '../../components/ui';
+import { Button, Dialog, Panel, SavingNotice } from '../../components/ui';
 import { BACKUP_LIMITS, parseBackup, planMerge, type Backup } from '../../domain/backup';
 import { testIdsOf } from '../../domain/attempt';
 import { isSubmitted } from '../../domain/evaluation';
 import type { ImportMode } from '../../data/db/repository';
 import { useCatalog } from '../../hooks/useCatalog';
+import { useWaitNotice } from '../../hooks/useDeletion';
 import { useTheme } from '../../hooks/useTheme';
 import { formatDateTime, pluralAttempts } from '../../lib/format';
 import { backupStatus, exportBackup } from '../../services/backup';
@@ -37,6 +38,7 @@ export function BackupPanel({ onChange }: { onChange?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  const { waiting, onWait } = useWaitNotice();
 
   const refresh = useCallback(
     () =>
@@ -110,8 +112,11 @@ export function BackupPanel({ onChange }: { onChange?: () => void }) {
     const names = attempts
       .filter((a) => a.status === 'in_progress')
       .map((a) => attemptLockName(a.id));
-    const free = await withFreeLocks(locks, names, () =>
-      repository.importData(chosen!.backup, mode),
+    const free = await withFreeLocks(
+      locks,
+      names,
+      () => repository.importData(chosen!.backup, mode),
+      onWait,
     );
     if (!free)
       throw new Error(
@@ -177,6 +182,7 @@ export function BackupPanel({ onChange }: { onChange?: () => void }) {
         </div>
       </div>
 
+      <SavingNotice show={waiting} />
       {message && (
         <p role="status" className="mt-3 text-sm font-semibold">
           {message}
