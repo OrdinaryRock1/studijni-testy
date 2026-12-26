@@ -6,6 +6,7 @@ import {
   finish,
   heading,
   option,
+  released,
   saved,
   start,
   test,
@@ -212,6 +213,8 @@ test('celý průchod jen klávesnicí', async ({ page, app }) => {
   await press(page, /^Úloha 2,/);
   await press(page, /^Přiblížit$/);
   await press(page, /^Dokončené pokusy$/);
+  // Historie se načítá z databáze; tabulátorem se na ni dá dojít až potom.
+  await expect(page.getByRole('button', { name: /^Smazat pokus / }).first()).toBeVisible();
   await press(page, /^Smazat pokus /);
   await trapped(page);
   await press(page, /^Smazat$/);
@@ -257,6 +260,7 @@ test('fokus po smazání v rozpracovaném výběru zůstane na stránce', async 
   await completeFullTest(page, app);
   await start(page, app, 'Spustit oddíl: Syntetický verbální oddíl', 'synthetic-e2e-b');
   await page.goto(app.url('katalog/synthetic-e2e-b'));
+  await released(page);
   const discard = page.getByRole('button', { name: /Zahodit/ }).first();
   await discard.focus();
   await page.keyboard.press('Enter');

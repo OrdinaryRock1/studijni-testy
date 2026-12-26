@@ -5,6 +5,7 @@ import {
   finish,
   heading,
   option,
+  released,
   saved,
   start,
   test,
@@ -46,6 +47,7 @@ test('export, úplný reset a import obnoví pokusy', async ({ page, app }, info
   await saved(page);
 
   await page.goto(app.url('nastaveni'));
+  await released(page);
   await page.getByRole('radio', { name: 'Tmavý' }).first().check({ force: true });
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Stáhnout zálohu' }).click();

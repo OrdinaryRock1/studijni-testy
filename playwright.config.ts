@@ -5,8 +5,10 @@ export default defineConfig({
   globalSetup: './e2e/harness/build.ts',
   outputDir: 'e2e/.results',
   fullyParallel: true,
-  workers: 4,
-  timeout: 60_000,
+  // Stroj na GitHubu je několikrát pomalejší: méně prohlížečů najednou a delší čekání.
+  workers: process.env.CI ? 2 : 4,
+  timeout: process.env.CI ? 120_000 : 60_000,
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   reporter: [['list']],
   use: { locale: 'cs-CZ', trace: 'retain-on-failure' },
   projects: [

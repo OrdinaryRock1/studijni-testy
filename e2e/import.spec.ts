@@ -92,6 +92,34 @@ test('jeden ZIP: krátká zpráva, která po odchodu z katalogu zmizí', async (
   await expect(page.getByText(/je uložený\./)).toHaveCount(0);
 });
 
+test('zpráva o uložení přijde až ve chvíli, kdy jde nahrát další ZIP', async ({ page, app }) => {
+  // Pomalé čtení seznamu testů: mezi uložením testu a koncem nahrávání (obnovení katalogu) je
+  // znatelná mezera.
+  await page.addInitScript(() => {
+    const done = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
+    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+      configurable: true,
+      get: done.get,
+      set(handler) {
+        const slow = this.mode === 'readonly' && [...this.objectStoreNames].join() === 'tests';
+        done.set!.call(
+          this,
+          slow && handler
+            ? (event: Event) => setTimeout(() => handler.call(this, event), 2000)
+            : handler,
+        );
+      },
+    });
+  });
+  await page.goto(app.url('katalog'));
+  await choose(page, [await valid('a')]);
+  await expect(page.getByText(/je uložený\./)).toBeVisible();
+  expect(await page.getByRole('button', { name: 'Nahrát ZIP' }).isEnabled()).toBe(true);
+  await expect(page.getByText('Ověřuji a ukládám ZIP…')).toHaveCount(0);
+  await choose(page, [await valid('b')]);
+  await expect(cards(page)).toHaveCount(2, { timeout: 15_000 });
+});
+
 test('shody: nahradit nebo přeskočit, i pro všechny a uvnitř jednoho výběru', async ({
   page,
   app,

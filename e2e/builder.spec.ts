@@ -95,6 +95,8 @@ test('ze screenshotů přes export, smazání a nahrání až po celý pokus', a
   await page.goto(detail);
   await page.getByRole('button', { name: 'Smazat test…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Smazat', exact: true }).click();
+  // Po smazání aplikace sama přejde do katalogu; dřívější odchod by tím přebila.
+  await expect(page.getByText('Katalog je zatím prázdný')).toBeVisible();
   await page.goto(result);
   await expect(page.getByRole('heading', { name: 'Test už v prohlížeči není' })).toBeVisible();
   await app.upload(page, zip);

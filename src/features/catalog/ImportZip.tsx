@@ -122,7 +122,8 @@ export function ImportZip() {
 
 /** Jeden soubor: jen krátká zpráva. */
 function SingleResult({ state: { rows, running } }: { state: ZipImportState }) {
-  const row = rows[0];
+  // Výsledek až po skončení: dřív je „Nahrát ZIP“ vypnuté a další výběr by se nepřijal.
+  const row = running ? undefined : rows[0];
   const stored = row && (row.status === 'saved' || row.status === 'replaced');
   return (
     <>
