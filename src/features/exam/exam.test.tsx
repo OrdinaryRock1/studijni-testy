@@ -521,6 +521,54 @@ it('selhání žádosti o zámek nepřepíše hláška o jiné záložce', async
   expect(screen.queryByText(/v jiné záložce/)).not.toBeInTheDocument();
 });
 
+it('„Zkusit znovu“ po selhání zámku ho získá znovu a bez něj pokus neotevře', async () => {
+  await seed();
+  const real = locks;
+  let broken = true;
+  locks = {
+    request: ((...args: Parameters<LockManager['request']>) =>
+      broken
+        ? Promise.reject(new Error('zámky nejsou dostupné'))
+        : real.request(...args)) as LockManager['request'],
+  };
+  const noAnswering = () =>
+    expect(screen.queryByRole('button', { name: /^Možnost/ })).not.toBeInTheDocument();
+  const retry = async () =>
+    userEvent.click(await screen.findByRole('button', { name: 'Zkusit znovu' }));
+  open('/pokus/a1');
+  await retry();
+  // Zámek pořád nejde získat.
+  expect(await screen.findByText('Pokus se nepodařilo otevřít')).toBeInTheDocument();
+  noAnswering();
+
+  // Zámky už fungují, ale pokus mezitím drží jiná záložka.
+  const release = holdLock(
+    { request: real.request },
+    attemptLockName('a1'),
+    () => {},
+    () => {},
+  );
+  broken = false;
+  await retry();
+  expect(
+    await screen.findByText('Tento pokus je otevřený v jiné záložce', {}, { timeout: 10_000 }),
+  ).toBeInTheDocument();
+  noAnswering();
+
+  release();
+  await screen.findByRole('timer', {}, { timeout: 10_000 });
+  await userEvent.click(button('Možnost A'));
+  await saved();
+});
+
+it('bez Web Locks zůstává „Zkusit znovu“ jako dřív: pokus se otevře', async () => {
+  await seed();
+  locks = null as unknown as typeof locks;
+  open('/pokus/a1');
+  await userEvent.click(await screen.findByRole('button', { name: 'Zkusit znovu' }));
+  expect(await screen.findByRole('timer')).toBeInTheDocument();
+});
+
 it('bez Web Locks jde pokus zahodit a jinou záložku nehlásí', async () => {
   await seed();
   locks = null as unknown as typeof locks;

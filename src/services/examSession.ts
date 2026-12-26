@@ -84,6 +84,8 @@ export class ExamSession {
   private readonly unsaved = new Map<string, QuestionResponse>();
   private queue: Promise<void> = Promise.resolve();
   private releaseLock: ReturnType<typeof holdLock> | null = null;
+  /** Zámek pokusu teď drží tahle relace. */
+  private holding = false;
   private otherTabTimer: ReturnType<typeof setTimeout> | undefined;
   private finishingTimer: ReturnType<typeof setTimeout> | undefined;
   /** Zápis odpovědi nebo oddílu selhal a od té doby se nic neuložilo. */
@@ -120,6 +122,7 @@ export class ExamSession {
   open() {
     this.disposed = false;
     const generation = ++this.generation;
+    this.holding = false;
     this.set({ phase: 'loading', message: null });
     if (!this.services.locks) {
       this.set({
@@ -167,6 +170,7 @@ export class ExamSession {
       () => {
         if (generation !== this.generation) return;
         settle();
+        this.holding = true;
         if (this.snapshot.phase === 'other-tab') this.set({ phase: 'loading' });
         void lost.then((failed) => {
           if (generation === this.generation) void this.load(failed);
@@ -175,21 +179,31 @@ export class ExamSession {
       (error) => {
         if (generation !== this.generation) return;
         settle();
+        this.holding = false;
         this.set({ phase: 'failed', message: text(error) });
       },
     );
   }
 
-  /** Opakuje načtení po chybě. */
+  /** Opakuje načtení po chybě. Když zámek nedržíme, musí se nejdřív získat znovu. */
   reload() {
+    if (this.services.locks && !this.holding) {
+      this.releaseLock?.();
+      this.releaseLock = null;
+      this.open();
+      return;
+    }
     this.set({ phase: 'loading', message: null });
     void this.load();
   }
 
   private load(lost = false) {
     const generation = this.generation;
+    // Bez zámku se pokus nesmí otevřít; prohlížeč bez Web Locks žádný nemá.
+    const stale = () =>
+      generation !== this.generation || (this.services.locks !== null && !this.holding);
     return this.enqueue(async () => {
-      if (generation !== this.generation) return;
+      if (stale()) return;
       try {
         const { repository, now } = this.services;
         const loaded = await repository.loadAttempt(this.attemptId);
@@ -202,7 +216,7 @@ export class ExamSession {
           s && isExpired(s, now())
             ? await repository.settleExpired(this.attemptId, now())
             : loaded.attempt;
-        if (generation !== this.generation) return;
+        if (stale()) return;
         this.set({
           phase: 'ready',
           attempt,
@@ -457,6 +471,7 @@ export class ExamSession {
     this.flushTimings();
     this.disposed = true;
     this.generation++;
+    this.holding = false;
     clearTimeout(this.otherTabTimer);
     clearTimeout(this.finishingTimer);
     const release = this.releaseLock;
