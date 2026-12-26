@@ -5,7 +5,6 @@ import {
   finish,
   heading,
   option,
-  released,
   saved,
   start,
   test,
@@ -47,7 +46,6 @@ test('export, úplný reset a import obnoví pokusy', async ({ page, app }, info
   await saved(page);
 
   await page.goto(app.url('nastaveni'));
-  await released(page);
   await page.getByRole('radio', { name: 'Tmavý' }).first().check({ force: true });
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Stáhnout zálohu' }).click();
@@ -76,6 +74,55 @@ test('export, úplný reset a import obnoví pokusy', async ({ page, app }, info
   await page.goto(app.url('test'));
   await page.getByRole('link', { name: /Pokračovat/ }).click();
   await expect(option(page, 'C')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('zahození a úplný reset hned po odchodu z pokusu počkají na pomalý zápis', async ({
+  page,
+  app,
+}) => {
+  // Dokončení zápisu jde zdržet: zámek pokusu se pak po odchodu z něj uvolní až za několik vteřin.
+  await page.addInitScript(() => {
+    const done = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
+    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+      configurable: true,
+      get: done.get,
+      set(handler) {
+        const delayed = (event: Event) =>
+          setTimeout(
+            () => handler.call(this, event),
+            (window as { slowWrites?: number }).slowWrites ?? 0,
+          );
+        done.set!.call(this, this.mode === 'readwrite' && handler ? delayed : handler);
+      },
+    });
+  });
+  const slow = (ms: number) =>
+    page.evaluate((value) => void Object.assign(window, { slowWrites: value }), ms);
+  const held = () => page.evaluate(async () => (await navigator.locks.query()).held!.length);
+  /** Odpoví a hned odejde, dokud se odpověď ještě zapisuje. */
+  const leave = async (route: string) => {
+    await start(page, app, 'Spustit oddíl: Syntetický verbální oddíl');
+    await slow(3000);
+    await option(page, 'A').click();
+    await page.goto(app.url(route));
+  };
+  const elsewhere = page.getByText('v jiné záložce', { exact: false });
+
+  await leave('katalog/synthetic-e2e');
+  const discard = page.getByRole('button', { name: 'Zahodit', exact: true });
+  await discard.click();
+  expect(await held()).toBe(1);
+  await page.getByRole('dialog').getByRole('button', { name: 'Zahodit' }).click();
+  await expect(discard).toHaveCount(0, { timeout: 30_000 });
+  await expect(elsewhere).toHaveCount(0);
+
+  await slow(0);
+  await leave('nastaveni');
+  await page.getByRole('button', { name: 'Smazat všechna data…' }).click();
+  expect(await held()).toBe(1);
+  await page.getByRole('button', { name: 'Smazat všechno' }).click();
+  await expect(page.getByText('Všechna data jsou smazaná.')).toBeVisible({ timeout: 30_000 });
+  await expect(elsewhere).toHaveCount(0);
 });
 
 test('záloha se starým označením aplikace jde obnovit', async ({ page, app }, info) => {

@@ -6,7 +6,6 @@ import {
   finish,
   heading,
   option,
-  released,
   saved,
   start,
   test,
@@ -260,7 +259,6 @@ test('fokus po smazání v rozpracovaném výběru zůstane na stránce', async 
   await completeFullTest(page, app);
   await start(page, app, 'Spustit oddíl: Syntetický verbální oddíl', 'synthetic-e2e-b');
   await page.goto(app.url('katalog/synthetic-e2e-b'));
-  await released(page);
   const discard = page.getByRole('button', { name: /Zahodit/ }).first();
   await discard.focus();
   await page.keyboard.press('Enter');

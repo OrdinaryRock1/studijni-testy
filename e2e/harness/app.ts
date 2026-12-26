@@ -103,15 +103,6 @@ export const next = (page: Page) => page.getByRole('button', { name: 'Další �
 
 export const saved = (page: Page) => expect(page.locator('[data-save="saved"]')).toBeVisible();
 
-/**
- * Po odchodu z pokusu se jeho zámek uvolní až po dopsání. Zahození ani smazání dat do té doby
- * neprojde („otevřený v jiné záložce“), takže na pomalém stroji je potřeba počkat.
- */
-export const released = (page: Page) =>
-  expect
-    .poll(() => page.evaluate(async () => (await navigator.locks.query()).held?.length))
-    .toBe(0);
-
 /** Spustí pokus z detailu testu a potvrdí dialog. */
 export async function start(page: Page, app: App, name = 'Spustit celý test', testId = MAIN) {
   await page.goto(app.url(`katalog/${testId}`));

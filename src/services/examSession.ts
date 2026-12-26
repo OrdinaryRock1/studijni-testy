@@ -72,7 +72,7 @@ export class ExamSession {
   private readonly listeners = new Set<() => void>();
   private readonly unsaved = new Map<string, QuestionResponse>();
   private queue: Promise<void> = Promise.resolve();
-  private releaseLock: (() => void) | null = null;
+  private releaseLock: ReturnType<typeof holdLock> | null = null;
   private otherTabTimer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   /** Mění se při každém otevření a zavření; načtení ze starého otevření se zahodí. */
@@ -401,6 +401,6 @@ export class ExamSession {
     clearTimeout(this.otherTabTimer);
     const release = this.releaseLock;
     this.releaseLock = null;
-    void this.queue.finally(() => release?.());
+    release?.(this.queue);
   }
 }

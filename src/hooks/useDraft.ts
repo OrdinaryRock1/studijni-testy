@@ -68,7 +68,7 @@ export function useDraft(id: string) {
       cancelled = true;
       window.removeEventListener('pagehide', hide);
       // Zámek se pustí, až je rozepsaný stav uložený.
-      void flush().finally(release);
+      release(flush());
     };
   }, [id, drafts, locks, flush]);
 

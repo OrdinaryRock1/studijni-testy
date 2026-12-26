@@ -4,7 +4,7 @@ import { useServices } from '../../app/services-context';
 import { Button, Dialog } from '../../components/ui';
 import { activeSection, isSelectionMode, waitingSection, type Attempt } from '../../domain/attempt';
 import { MODE_LABELS } from '../history/labels';
-import { attemptLockName, withFreeLock } from '../../services/locks';
+import { attemptLockName, withFreeLocks } from '../../services/locks';
 
 const date = new Intl.DateTimeFormat('cs', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -24,11 +24,9 @@ export function AttemptItems({
     setDiscarding(null);
     setError(null);
     try {
-      const free =
-        locks !== null &&
-        (await withFreeLock(locks, attemptLockName(attempt.id), () =>
-          repository.abandonAttempt(attempt.id, now()),
-        ));
+      const free = await withFreeLocks(locks, [attemptLockName(attempt.id)], () =>
+        repository.abandonAttempt(attempt.id, now()),
+      );
       if (!free) setError('Pokus je otevřený v jiné záložce, proto nejde zahodit.');
       onChange();
     } catch (cause) {
