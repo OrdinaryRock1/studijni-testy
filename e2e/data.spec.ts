@@ -10,6 +10,7 @@ import {
   test,
 } from './harness/app';
 import { LEGACY_BACKUP_APP } from '../src/domain/backup';
+import { attemptLockName } from '../src/services/locks';
 
 test.beforeEach(async ({ page, app }) => app.seed(page));
 
@@ -80,48 +81,74 @@ test('zahození a úplný reset hned po odchodu z pokusu počkají na pomalý z�
   page,
   app,
 }) => {
-  // Dokončení zápisu jde zdržet: zámek pokusu se pak po odchodu z něj uvolní až za několik vteřin.
+  // Dokončení zápisů jde zadržet a pustit: zámek pokusu se do té doby po odchodu neuvolní.
   await page.addInitScript(() => {
+    let waiting: Array<() => void> | null = null;
+    Object.assign(window, {
+      gate: (closed: boolean) => {
+        const run = waiting ?? [];
+        waiting = closed ? [] : null;
+        if (!closed) run.forEach((finish) => finish());
+      },
+    });
     const done = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
     Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
       configurable: true,
       get: done.get,
       set(handler) {
-        const delayed = (event: Event) =>
-          setTimeout(
-            () => handler.call(this, event),
-            (window as { slowWrites?: number }).slowWrites ?? 0,
-          );
-        done.set!.call(this, this.mode === 'readwrite' && handler ? delayed : handler);
+        const held = (event: Event) => {
+          const finish = () => handler.call(this, event);
+          if (waiting) waiting.push(finish);
+          else finish();
+        };
+        done.set!.call(this, this.mode === 'readwrite' && handler ? held : handler);
       },
     });
   });
-  const slow = (ms: number) =>
-    page.evaluate((value) => void Object.assign(window, { slowWrites: value }), ms);
-  const held = () => page.evaluate(async () => (await navigator.locks.query()).held!.length);
-  /** Odpoví a hned odejde, dokud se odpověď ještě zapisuje. */
+  const gate = (closed: boolean) =>
+    page.evaluate(
+      (value) => (window as unknown as { gate: (closed: boolean) => void }).gate(value),
+      closed,
+    );
+  let lock = '';
+  /** Odpoví a odejde dřív, než se odpověď dopíše. */
   const leave = async (route: string) => {
     await start(page, app, 'Spustit oddíl: Syntetický verbální oddíl');
-    await slow(3000);
+    lock = attemptLockName(page.url().split('pokus/')[1]!);
+    await gate(true);
     await option(page, 'A').click();
     await page.goto(app.url(route));
   };
   const elsewhere = page.getByText('v jiné záložce', { exact: false });
+  /** Déle, než se čeká na cizí zámek: zámek opuštěného pokusu se drží a nic se nehlásí. */
+  const stillWaiting = async () => {
+    await page.waitForTimeout(1000);
+    // Reset mezitím může držet i zámky jiných pokusů, proto se hledá podle jména.
+    const held = await page.evaluate(async () =>
+      (await navigator.locks.query()).held!.map((l) => l.name),
+    );
+    expect(held).toContain(lock);
+    await expect(elsewhere).toHaveCount(0);
+  };
 
   await leave('katalog/synthetic-e2e');
   const discard = page.getByRole('button', { name: 'Zahodit', exact: true });
   await discard.click();
-  expect(await held()).toBe(1);
   await page.getByRole('dialog').getByRole('button', { name: 'Zahodit' }).click();
-  await expect(discard).toHaveCount(0, { timeout: 30_000 });
+  await stillWaiting();
+  await expect(discard).toHaveCount(1);
+  await gate(false);
+  await expect(discard).toHaveCount(0);
   await expect(elsewhere).toHaveCount(0);
 
-  await slow(0);
   await leave('nastaveni');
   await page.getByRole('button', { name: 'Smazat všechna data…' }).click();
-  expect(await held()).toBe(1);
   await page.getByRole('button', { name: 'Smazat všechno' }).click();
-  await expect(page.getByText('Všechna data jsou smazaná.')).toBeVisible({ timeout: 30_000 });
+  await stillWaiting();
+  const deleted = page.getByText('Všechna data jsou smazaná.');
+  await expect(deleted).toHaveCount(0);
+  await gate(false);
+  await expect(deleted).toBeVisible();
   await expect(elsewhere).toHaveCount(0);
 });
 
