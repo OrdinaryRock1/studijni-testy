@@ -139,18 +139,24 @@ export class ExamSession {
           (error: unknown) => error instanceof UnsavedError,
         )
       : Promise.resolve(false);
-    let held = false;
+    // Žádost o zámek už skončila: zámek je náš, nebo selhala. Pak se na nic nečeká.
+    let settled = false;
+    const settle = () => {
+      settled = true;
+      clearTimeout(this.otherTabTimer);
+      clearTimeout(this.finishingTimer);
+    };
     const watchOtherTab = () => {
       this.otherTabTimer = setTimeout(() => {
-        if (generation === this.generation && !held) this.set({ phase: 'other-tab' });
+        if (generation === this.generation && !settled) this.set({ phase: 'other-tab' });
       }, OTHER_TAB_MS);
     };
     if (own) {
       this.finishingTimer = setTimeout(() => {
-        if (generation === this.generation && !held) this.set({ phase: 'finishing' });
+        if (generation === this.generation && !settled) this.set({ phase: 'finishing' });
       }, SAVING_NOTICE_MS);
       void lost.then(() => {
-        if (generation !== this.generation || held) return;
+        if (generation !== this.generation || settled) return;
         clearTimeout(this.finishingTimer);
         watchOtherTab();
       });
@@ -160,15 +166,17 @@ export class ExamSession {
       name,
       () => {
         if (generation !== this.generation) return;
-        held = true;
-        clearTimeout(this.otherTabTimer);
-        clearTimeout(this.finishingTimer);
+        settle();
         if (this.snapshot.phase === 'other-tab') this.set({ phase: 'loading' });
         void lost.then((failed) => {
           if (generation === this.generation) void this.load(failed);
         });
       },
-      (error) => this.set({ phase: 'failed', message: text(error) }),
+      (error) => {
+        if (generation !== this.generation) return;
+        settle();
+        this.set({ phase: 'failed', message: text(error) });
+      },
     );
   }
 

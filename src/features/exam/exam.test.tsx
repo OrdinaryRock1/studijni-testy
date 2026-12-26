@@ -510,6 +510,17 @@ it('smazání všech dat neprojde, dokud je pokus otevřený jinde', async () =>
   elsewhere.unmount();
 });
 
+it('selhání žádosti o zámek nepřepíše hláška o jiné záložce', async () => {
+  await seed();
+  locks = { request: () => Promise.reject(new Error('zámky nejsou dostupné')) } as typeof locks;
+  open('/pokus/a1');
+  expect(await screen.findByText('Pokus se nepodařilo otevřít')).toBeInTheDocument();
+  // Déle, než se čeká na zámek cizí záložky.
+  await act(() => new Promise<void>((done) => setTimeout(done, 1000)));
+  expect(screen.getByText('Pokus se nepodařilo otevřít')).toBeInTheDocument();
+  expect(screen.queryByText(/v jiné záložce/)).not.toBeInTheDocument();
+});
+
 it('bez Web Locks jde pokus zahodit a jinou záložku nehlásí', async () => {
   await seed();
   locks = null as unknown as typeof locks;
