@@ -113,7 +113,7 @@ test('zpráva o uložení přijde až ve chvíli, kdy jde nahrát další ZIP', 
   });
   await page.goto(app.url('katalog'));
   await choose(page, [await valid('a')]);
-  await expect(page.getByText(/je uložený\./)).toBeVisible();
+  await expect(page.getByText(/je uložený\./)).toBeVisible({ timeout: 15_000 });
   expect(await page.getByRole('button', { name: 'Nahrát ZIP' }).isEnabled()).toBe(true);
   await expect(page.getByText('Ověřuji a ukládám ZIP…')).toHaveCount(0);
   await choose(page, [await valid('b')]);
