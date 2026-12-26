@@ -1,4 +1,5 @@
 /** SMYŠLENÝ obsah pro E2E testy. Vzniká za běhu v paměti a s ničím skutečným nesouvisí. */
+import { randomBytes } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { writeZip } from '../../src/data/zip/zip';
 import { computeContentVersion } from '../../src/domain/contentVersion';
@@ -48,6 +49,8 @@ export async function testFiles(
   title = TITLE,
   seed = 0,
   edition: Edition = 1,
+  /** Kolik nestlačitelných bajtů přidat za každý obrázek (pro zaplnění úložiště). */
+  padding = 0,
 ): Promise<Map<string, Uint8Array>> {
   const images = new Map<string, Uint8Array>([[SHARED, png(seed + 30, 2000, 400)]]);
   const answers: Record<string, unknown> = {};
@@ -99,6 +102,10 @@ export async function testFiles(
       source: 'syntetická data E2E',
     },
   };
+  // Až teď jsou v `images` všechny obrázky.
+  if (padding)
+    for (const [path, data] of images)
+      images.set(path, Buffer.concat([data, randomBytes(padding)]));
   const parsed = parseTestDefinition(test);
   if (!parsed.ok) throw new Error(parsed.errors.join('\n'));
   test.contentVersion = await computeContentVersion(parsed.data, images);

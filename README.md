@@ -35,14 +35,27 @@ nastavíte ručně.
 Rozepsaný test se ukládá průběžně. Dokud chybí odpovědi nebo údaje, nejde spustit. Uložený test
 už upravit nejde.
 
+## 3. Nahrajte hotové testy ze ZIPu
+
+V **Katalogu** zvolte **Nahrát ZIP** a vyberte jeden nebo víc souborů; na počítači je můžete na
+stránku i přetáhnout. Jeden ZIP je jeden test: `test.json`, `answer-key.json` a obrázky, v kořeni
+ZIPu nebo v jedné složce.
+
+- Soubory se zpracují po jednom (podle názvu) a každý se ověří a uloží samostatně. Z vadného ZIPu
+  se neuloží nic a ostatní to nezdrží. Limit velikosti (110 MB, po rozbalení 100 MB) platí pro
+  každý ZIP zvlášť.
+- Když test se stejným ID už v prohlížeči je, aplikace se zeptá, zda ho nahradit, nebo přeskočit;
+  volbu jde použít pro všechny další shody. Test s rozpracovaným pokusem nenahradí. Pokusy a
+  výsledky se nikdy nemažou.
+- Zbývající soubory jde během nahrávání zrušit, už uložené testy zůstanou. Když v prohlížeči
+  dojde místo, nahrávání se zastaví a aplikace vypíše, co se nenahrálo.
+
 ## Zálohování a přenos
 
 - **Test:** na jeho stránce _Exportovat do ZIPu_, zpět přes _Nahrát ZIP_ v katalogu. ZIP obsahuje
   i správné odpovědi.
 - **Výsledky:** v _Nastavení_ stáhněte zálohu. Testy v ní nejsou.
 - Rozepsané testy zálohovat nejde.
-
-Nahrát lze ZIP se soubory `test.json`, `answer-key.json` a obrázky, v kořeni nebo v jedné složce.
 
 ## Vývoj
 

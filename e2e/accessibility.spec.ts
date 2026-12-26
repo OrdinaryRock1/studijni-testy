@@ -49,7 +49,7 @@ for (const theme of ['light', 'dark'] as const) {
     await zip.setInputFiles({ ...file, buffer: zipOf(await testFiles()) });
     await expect(page.getByRole('dialog')).toBeVisible();
     await scan(page, info, 'dialog nahrazení');
-    await page.getByRole('button', { name: 'Ponechat stávající' }).click();
+    await page.getByRole('button', { name: 'Přeskočit' }).click();
     await page.getByRole('button', { name: 'Vytvořit test' }).click();
     await expect(page.getByRole('button', { name: 'Nahrát obrázky' })).toBeVisible();
     await scan(page, info, 'prázdný koncept');

@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ComponentProps } from 'react';
 import { cn } from '../../lib/cn';
 
 /** `onAccent*` jsou určené pro tlačítka na zeleném akcentním pásu. */
@@ -6,7 +6,7 @@ export type ButtonVariant =
   'primary' | 'secondary' | 'ghost' | 'danger' | 'onAccent' | 'onAccentOutline';
 export type ButtonSize = 'sm' | 'md';
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentProps<'button'> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }
