@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+*.local
+.vite
+
+# Obsah testů a klíče odpovědí do repozitáře nepatří.
+*.pdf
+*.zip
+answer-key.json
+
+# Dočasné výstupy E2E testů.
+e2e/.results/
+e2e/.dist/

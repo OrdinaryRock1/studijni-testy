@@ -1,0 +1,106 @@
+@import 'tailwindcss';
+
+/* Tmavý režim se řídí třídou `.dark` na <html> (viz src/lib/theme.ts). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokeny. Světlý režim je výchozí; tmavý je odvozen z referenčního návrhu
+ * (zelenočerné plochy, sytá zelená jako akcent). Hodnoty párů text/pozadí hlídá
+ * test src/styles/contrast.test.ts (WCAG AA).
+ */
+:root {
+  --bg: #f3f6f4;
+  --surface: #ffffff;
+  --surface-muted: #e8efeb;
+  --border: #cfdad3;
+  --fg: #0a1a13;
+  --muted: #44584d;
+  --accent: #00a864; /* zelený pás (stav oddílu, čas) */
+  --on-accent: #04140d;
+  --accent-text: #006b43; /* zelený text/odkazy na světlém podkladu */
+  --primary: #0a1a13;
+  --on-primary: #ffffff;
+  --focus: #006b43;
+  --danger: #b42318;
+  --on-danger: #ffffff;
+  --warning-bg: #fff4d6;
+  --warning-fg: #6b4a00;
+}
+
+.dark {
+  --bg: #07130e;
+  --surface: #0d201a;
+  --surface-muted: #12291f;
+  --border: #1f3b30;
+  --fg: #e9f4ee;
+  --muted: #a3bbb0;
+  --accent: #00a864;
+  --on-accent: #04140d;
+  --accent-text: #34d399;
+  --primary: #eef7f2;
+  --on-primary: #07130e;
+  --focus: #34d399;
+  --danger: #f97066;
+  --on-danger: #1a0a08;
+  --warning-bg: #3a2c05;
+  --warning-fg: #fbd77a;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-text: var(--accent-text);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-focus: var(--focus);
+  --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-fg: var(--warning-fg);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+  --radius-panel: 0.75rem;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+  /* Na zeleném a červeném pásu by zelený obrys nebyl vidět. */
+  .bg-accent :focus-visible {
+    outline-color: var(--on-accent);
+  }
+  .bg-danger :focus-visible {
+    outline-color: var(--on-danger);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
