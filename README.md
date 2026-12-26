@@ -57,6 +57,20 @@ ZIPu nebo v jedné složce.
 - **Výsledky:** v _Nastavení_ stáhněte zálohu. Testy v ní nejsou.
 - Rozepsané testy zálohovat nejde.
 
+## Známá omezení
+
+- Po obnovení stránky uprostřed ukládání se může na okamžik ukázat, že je pokus otevřený v jiné
+  záložce.
+- Při otevírání rozepsaného testu se rada zavřít jinou záložku zobrazuje, i když ho žádná jiná
+  otevřený nemá.
+- Záloha stažená hned po odchodu z pokusu nemusí obsahovat poslední naměřený čas na otázku.
+- Když během „Dokončuji ukládání…“ přejdete na jinou stránku, výsledek mazání se už neukáže. Pokud
+  přitom otevřete právě zahazovaný pokus, zahození se neprovede a je potřeba ho zopakovat.
+- Kdyby se ukládání nikdy nedokončilo, hláška „Dokončuji ukládání…“ zůstane, dokud stránku
+  neobnovíte.
+- V prohlížeči bez Web Locks nejde pokus spustit. Už uložený rozpracovaný pokus (například ze
+  zálohy) se po „Zkusit znovu“ otevře bez ochrany před druhou záložkou.
+
 ## Vývoj
 
 ```
